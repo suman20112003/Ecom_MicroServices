@@ -50,7 +50,7 @@ pipeline {
                     for service in auth-service order-service payment-service frontend; do
                         echo "Building Docker image for $service"
 
-                        docker build \
+                        docker build --platform linux/amd64 \
                             -t "$service:$BUILD_NUMBER" \
                             "$WORKSPACE/$service"
                     done
