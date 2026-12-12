@@ -7,6 +7,7 @@ pipeline {
     }
 
     stages {
+
         stage('Verify Environment') {
             steps {
                 sh '''
@@ -45,10 +46,58 @@ pipeline {
                 sh '''
                     for service in auth-service order-service payment-service frontend; do
                         echo "Building Docker image for $service"
-                        docker build -t "$service:$BUILD_NUMBER" "$WORKSPACE/$service"
+
+                        docker build \
+                            -t "$service:$BUILD_NUMBER" \
+                            "$WORKSPACE/$service"
                     done
                 '''
             }
+        }
+
+        stage('Push Docker Images') {
+            steps {
+                withCredentials([
+                    usernamePassword(
+                        credentialsId: 'dockerhub-credentials',
+                        usernameVariable: 'DOCKERHUB_USERNAME',
+                        passwordVariable: 'DOCKERHUB_TOKEN'
+                    )
+                ]) {
+                    sh '''
+                        echo "$DOCKERHUB_TOKEN" | docker login \
+                            -u "$DOCKERHUB_USERNAME" \
+                            --password-stdin
+
+                        for service in auth-service order-service payment-service frontend; do
+                            echo "Pushing $service image"
+
+                            docker tag \
+                                "$service:$BUILD_NUMBER" \
+                                "$DOCKERHUB_USERNAME/$service:$BUILD_NUMBER"
+
+                            docker push \
+                                "$DOCKERHUB_USERNAME/$service:$BUILD_NUMBER"
+                        done
+
+                        docker logout
+                    '''
+                }
+            }
+        }
+    }
+
+    post {
+        success {
+            echo 'CI/CD pipeline completed successfully!'
+        }
+
+        failure {
+            echo 'Pipeline failed. Please check the console output.'
+        }
+
+        always {
+            echo 'Jenkins pipeline execution finished.'
         }
     }
 }
