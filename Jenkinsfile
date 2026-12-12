@@ -2,10 +2,23 @@
 pipeline {
     agent any
 
+    tools {
+        nodejs 'NodeJS-22'
+    }
+
     stages {
-        stage('Checkout') {
+        stage('Verify Environment') {
             steps {
-                echo 'Source code is downloaded by Jenkins.'
+                sh '''
+                    echo "Node.js version:"
+                    node --version
+
+                    echo "NPM version:"
+                    npm --version
+
+                    echo "Docker version:"
+                    docker --version
+                '''
             }
         }
 
@@ -13,7 +26,7 @@ pipeline {
             steps {
                 sh '''
                     for service in auth-service order-service payment-service frontend; do
-                        echo "Installing dependencies for $service"
+                        echo "Installing $service dependencies"
                         cd "$WORKSPACE/$service"
                         npm ci
                     done
