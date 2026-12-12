@@ -1,0 +1,12 @@
+node_modules
+.env
+.env.*
+!.env.example
+data
+*.db
+*.sqlite
+*.sqlite3
+.git
+coverage
+logs
+*.log

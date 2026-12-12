@@ -9,6 +9,10 @@ database.exec(`
   CREATE TABLE IF NOT EXISTS sessions (token_hash TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id), expires_at INTEGER NOT NULL);
 `);
 const app = express();
+
+app.get('/health', (req, res) => {
+  res.status(200).json({ status: 'ok' });
+});
 app.use(express.json({ limit: '16kb' }));
 
 function session(req) {
