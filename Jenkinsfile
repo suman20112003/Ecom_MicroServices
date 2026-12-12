@@ -39,5 +39,16 @@ pipeline {
                 sh 'node scripts/test.js'
             }
         }
+
+        stage('Build Docker Images') {
+            steps {
+                sh '''
+                    for service in auth-service order-service payment-service frontend; do
+                        echo "Building Docker image for $service"
+                        docker build -t "$service:$BUILD_NUMBER" "$WORKSPACE/$service"
+                    done
+                '''
+            }
+        }
     }
 }
