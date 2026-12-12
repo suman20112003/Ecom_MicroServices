@@ -50,10 +50,12 @@ pipeline {
                     for service in auth-service order-service payment-service frontend; do
                         echo "Building Docker image for $service"
 
-                        docker build --platform linux/amd64 \
-                            -t "$service:$BUILD_NUMBER" \
+                           docker buildx build \
+                        --platform linux/amd64 \
+                           --load \
+                    -t "$service:$BUILD_NUMBER" \
                             "$WORKSPACE/$service"
-                    done
+                                             done
                 '''
             }
         }
