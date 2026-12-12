@@ -117,6 +117,7 @@ pipeline {
                     sh '''
                         set -eu
 
+                        export IMAGE_TAG="$BUILD_NUMBER"
                         export DOCKER_DEFAULT_PLATFORM=linux/amd64
 
                         trap 'docker logout >/dev/null 2>&1 || true' EXIT
