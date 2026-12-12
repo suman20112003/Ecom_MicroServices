@@ -19,6 +19,9 @@ pipeline {
 
                     echo "Docker version:"
                     docker --version
+
+                    echo "Docker Compose version:"
+                    docker compose version
                 '''
             }
         }
@@ -65,6 +68,10 @@ pipeline {
                     )
                 ]) {
                     sh '''
+                        set -eu
+
+                        trap 'docker logout >/dev/null 2>&1 || true' EXIT
+
                         echo "$DOCKERHUB_TOKEN" | docker login \
                             -u "$DOCKERHUB_USERNAME" \
                             --password-stdin
@@ -79,8 +86,74 @@ pipeline {
                             docker push \
                                 "$DOCKERHUB_USERNAME/$service:$BUILD_NUMBER"
                         done
+                    '''
+                }
+            }
+        }
 
-                        docker logout
+        stage('Deploy to Docker Compose') {
+            steps {
+                withCredentials([
+                    usernamePassword(
+                        credentialsId: 'dockerhub-credentials',
+                        usernameVariable: 'DOCKERHUB_USERNAME',
+                        passwordVariable: 'DOCKERHUB_TOKEN'
+                    ),
+                    string(
+                        credentialsId: 'internal-secret',
+                        variable: 'INTERNAL_SECRET'
+                    ),
+                    string(
+                        credentialsId: 'STRIPE_SECRET_KEY',
+                        variable: 'STRIPE_SECRET_KEY'
+                    ),
+                    string(
+                        credentialsId: 'STRIPE_WEBHOOK_SECRET',
+                        variable: 'STRIPE_WEBHOOK_SECRET'
+                    )
+                ]) {
+                    sh '''
+                        set -eu
+
+                        export IMAGE_TAG="$BUILD_NUMBER"
+
+                        trap 'docker logout >/dev/null 2>&1 || true' EXIT
+
+                        echo "Logging in to Docker Hub..."
+
+                        echo "$DOCKERHUB_TOKEN" | docker login \
+                            -u "$DOCKERHUB_USERNAME" \
+                            --password-stdin
+
+                        echo "Validating deployment configuration..."
+
+                        docker compose \
+                            -p ecom_microservices-monorepo \
+                            -f "$WORKSPACE/docker-compose.yml" \
+                            config --quiet
+
+                        echo "Pulling Docker images for build $IMAGE_TAG..."
+
+                        docker compose \
+                            -p ecom_microservices-monorepo \
+                            -f "$WORKSPACE/docker-compose.yml" \
+                            pull
+
+                        echo "Deploying all four microservices..."
+
+                        docker compose \
+                            -p ecom_microservices-monorepo \
+                            -f "$WORKSPACE/docker-compose.yml" \
+                            up -d --remove-orphans --wait --wait-timeout 120
+
+                        echo "Deployment status:"
+
+                        docker compose \
+                            -p ecom_microservices-monorepo \
+                            -f "$WORKSPACE/docker-compose.yml" \
+                            ps
+
+                        echo "Deployment completed successfully!"
                     '''
                 }
             }
@@ -89,7 +162,7 @@ pipeline {
 
     post {
         success {
-            echo 'CI/CD pipeline completed successfully!'
+            echo 'CI/CD pipeline and automatic deployment completed successfully!'
         }
 
         failure {
