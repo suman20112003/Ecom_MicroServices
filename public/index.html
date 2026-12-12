@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Little Store</title>
+  <link rel="stylesheet" href="/style.css">
+  <script src="/app.js" defer></script>
+</head>
+<body>
+  <header><div class="header-inner"><a class="brand" href="/">little<span>store</span><i>.</i></a><div id="account"></div></div></header>
+  <main>
+    <section class="hero"><div><p class="eyebrow">A LITTLE SOMETHING FOR YOU</p><h1>Good things for<br><em>every day.</em></h1><p>Thoughtful essentials, a simpler checkout, and a little more joy in your day.</p><a class="button" href="#shop">Explore the collection <span>↗</span></a></div><div class="hero-art"><div class="sun"></div><div class="art-card"><span>THE EVERYDAY EDIT</span><strong>Make room<br>for the good.</strong><small>CURATED WITH CARE ✳</small></div><div class="art-stamp">GOOD<br>THINGS<br>ONLY ✳</div></div></section>
+    <section class="shop-section" id="shop"><div class="section-heading"><div><p class="eyebrow">MADE FOR YOUR MOMENTS</p><h2>The everyday edit<span>.</span></h2></div><p>A few favorites, picked just for you.</p></div><div id="products" class="products"><p>Loading products…</p></div></section>
+    <section class="orders-section" id="orders" hidden><div class="section-heading"><div><p class="eyebrow">YOUR LITTLE STORE</p><h2>Your orders<span>.</span></h2></div></div><div id="order-list"></div></section>
+  </main>
+  <footer><span class="brand">little<span>store</span><i>.</i></span><span>Made for the little moments. ✳</span></footer>
+  <dialog id="auth-dialog"><form id="auth-form"><button type="button" id="close-dialog" class="close" aria-label="Close">×</button><p class="eyebrow">WELCOME TO LITTLE STORE</p><h2 id="auth-title">Welcome back<span>.</span></h2><p id="auth-description">Sign in to pick up where you left off.</p><label>Email address<input name="email" type="email" required autocomplete="email" placeholder="you@example.com"></label><label>Password<input name="password" type="password" minlength="8" maxlength="128" required autocomplete="current-password" placeholder="At least 8 characters"></label><button class="button form-button" type="submit" id="auth-submit">Sign in <span>↗</span></button><p class="switch">New around here? <button type="button" id="auth-switch">Create an account</button></p></form></dialog>
+  <div id="notice" role="status" aria-live="polite" hidden></div>
+</body>
+</html>
