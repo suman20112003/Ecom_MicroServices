@@ -13,7 +13,7 @@ const targets = {
   payments: process.env.PAYMENT_URL || 'http://127.0.0.1:3003'
 };
 const routes = {
-  auth: new Set(['/signup', '/login', '/logout', '/me']),
+  auth: new Set(['/signup', '/login', '/logout', '/me', '/forgot-password', '/reset-password']),
   orders: new Set(['/products', '/orders']),
   payments: new Set(['/create', '/verify'])
 };
@@ -29,9 +29,16 @@ app.use('/api/:service', async (req, res) => {
       headers: { 'content-type': 'application/json', cookie: req.get('cookie') || '' },
       ...(req.method === 'POST' ? { body: JSON.stringify(req.body || {}) } : {})
     });
+    const text = await response.text();
+    try {
+      JSON.parse(text);
+    } catch {
+      console.error(`${service} service returned invalid JSON (HTTP ${response.status})`);
+      return res.status(502).json({ error: `${service} service returned an invalid response` });
+    }
     const cookie = response.headers.get('set-cookie');
     if (cookie) res.set('set-cookie', cookie);
-    res.status(response.status).type('application/json').send(await response.text());
+    res.status(response.status).type('application/json').send(text);
   } catch (error) {
     console.error(`${service} service error:`, error.message);
     res.status(503).json({ error: `${service} service unavailable` });

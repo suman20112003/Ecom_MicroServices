@@ -6,6 +6,15 @@ const originalLoad = Module._load;
 const sessions = new Map();
 let sequence = 0;
 Module._load = function (request, parent, isMain) {
+  if (request === 'nodemailer') return {
+    createTransport: () => ({
+      sendMail: async message => {
+        if (message.to === 'delivery-failure@example.com') throw new Error('Mock SMTP failure');
+        require('node:fs').writeFileSync(path.join(process.env.DATA_DIR, 'reset-mail.json'), JSON.stringify(message));
+      },
+      close: () => {}
+    })
+  };
   if (request !== 'stripe') return originalLoad.call(this, request, parent, isMain);
   return class MockStripe {
     constructor(key) {

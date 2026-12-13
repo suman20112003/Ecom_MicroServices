@@ -1,8 +1,10 @@
 const { spawn } = require('node:child_process');
-const { mkdtemp, rm } = require('node:fs/promises');
+const { mkdtemp, readFile, rm } = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
 const net = require('node:net');
+const http = require('node:http');
+const { DatabaseSync } = require('node:sqlite');
 const assert = require('node:assert/strict');
 const crypto = require('node:crypto');
 
@@ -16,6 +18,7 @@ async function port() {
 async function main() {
   const data = await mkdtemp(path.join(os.tmpdir(), 'little-store-test-'));
   const children = [];
+  let invalidUpstream;
   try {
     const [authPort, orderPort, paymentPort, frontendPort] = await Promise.all([port(), port(), port(), port()]);
     const auth = `http://127.0.0.1:${authPort}`, order = `http://127.0.0.1:${orderPort}`;
@@ -26,6 +29,8 @@ async function main() {
       PAYMENT_PORT: String(paymentPort), FRONTEND_PORT: String(frontendPort),
       AUTH_URL: auth, ORDER_URL: order, PAYMENT_URL: payment, FRONTEND_URL: front,
       STRIPE_SECRET_KEY: 'sk_test_mock', STRIPE_WEBHOOK_SECRET: 'whsec_mock',
+      SMTP_HOST: 'smtp.example.test', SMTP_PORT: '587', SMTP_USER: 'test', SMTP_PASSWORD: 'test',
+      SMTP_FROM: 'store@example.test',
       NODE_OPTIONS: `--require=${path.join(__dirname, 'mock-stripe.js')}`
     };
     for (const folder of ['auth-service', 'order-service', 'payment-service', 'frontend']) {
@@ -113,6 +118,64 @@ async function main() {
     assert.equal(response.status, 200);
     response = await request(`${front}/api/auth/me`, undefined, cookie);
     assert.equal(response.status, 401);
+    response = await request(`${front}/api/auth/login`, credentials);
+    const resetCookie = response.headers.get('set-cookie').split(';')[0];
+    response = await request(`${front}/api/auth/forgot-password`, { email: credentials.email });
+    assert.equal(response.status, 200);
+    const knownMessage = (await response.json()).message;
+    const mail = JSON.parse(await readFile(path.join(data, 'reset-mail.json'), 'utf8'));
+    const resetUrl = mail.text.match(/https?:\/\/\S+/)[0];
+    const token = new URLSearchParams(new URL(resetUrl).hash.slice(1)).get('reset');
+    assert.match(token, /^[a-f0-9]{64}$/);
+    response = await request(`${front}/api/auth/forgot-password`, { email: 'unknown@example.com' });
+    assert.equal(response.status, 200);
+    assert.equal((await response.json()).message, knownMessage);
+    response = await request(`${front}/api/auth/reset-password`, { token, password: 'newstrongpassword' });
+    assert.equal(response.status, 200);
+    response = await request(`${front}/api/auth/reset-password`, { token, password: 'anotherpassword' });
+    assert.equal(response.status, 400);
+    response = await request(`${front}/api/auth/me`, undefined, resetCookie);
+    assert.equal(response.status, 401);
+    response = await request(`${front}/api/auth/login`, credentials);
+    assert.equal(response.status, 401);
+    response = await request(`${front}/api/auth/login`, { ...credentials, password: 'newstrongpassword' });
+    assert.equal(response.status, 200);
+    response = await request(`${front}/api/auth/forgot-password`, { email: credentials.email });
+    assert.equal(response.status, 200);
+    const expiryMail = JSON.parse(await readFile(path.join(data, 'reset-mail.json'), 'utf8'));
+    const expiryUrl = new URL(expiryMail.text.match(/https?:\/\/\S+/)[0]);
+    const expiredToken = new URLSearchParams(expiryUrl.hash.slice(1)).get('reset');
+    const database = new DatabaseSync(path.join(data, 'auth.sqlite'));
+    database.prepare('UPDATE password_resets SET expires_at = 0').run();
+    database.close();
+    response = await request(`${front}/api/auth/reset-password`, { token: expiredToken, password: 'newstrongpassword' });
+    assert.equal(response.status, 400);
+    response = await request(`${front}/api/auth/forgot-password`, { email: 'delivery-failure@example.com' });
+    assert.equal(response.status, 503);
+    for (let i = 0; i < 4; i++) {
+      response = await request(`${front}/api/auth/forgot-password`, { email: 'unknown@example.com' });
+      assert.equal(response.status, 200);
+    }
+    response = await request(`${front}/api/auth/forgot-password`, { email: 'unknown@example.com' });
+    assert.equal(response.status, 429);
+
+    invalidUpstream = http.createServer((req, res) => {
+      res.writeHead(503, { 'content-type': 'text/html' });
+      res.end('<html>Service unavailable</html>');
+    });
+    await new Promise(resolve => invalidUpstream.listen(0, '127.0.0.1', resolve));
+    const proxyPort = await port();
+    const proxyUrl = `http://127.0.0.1:${proxyPort}`;
+    children.push(spawn(process.execPath, ['server.js'], {
+      cwd: path.join(__dirname, '..', 'frontend'),
+      env: { ...env, FRONTEND_PORT: String(proxyPort), FRONTEND_URL: proxyUrl,
+        ORDER_URL: `http://127.0.0.1:${invalidUpstream.address().port}` },
+      stdio: 'inherit'
+    }));
+    await wait(`${proxyUrl}/health`);
+    response = await request(`${proxyUrl}/api/orders/products`);
+    assert.equal(response.status, 502);
+    assert.equal((await response.json()).error, 'orders service returned an invalid response');
     console.log('Integration checks passed');
   } finally {
     await Promise.all(children.map(child => new Promise(resolve => {
@@ -120,6 +183,7 @@ async function main() {
       child.once('exit', resolve);
       child.kill();
     })));
+    if (invalidUpstream) await new Promise(resolve => invalidUpstream.close(resolve));
     await rm(data, { recursive: true, force: true });
   }
 }

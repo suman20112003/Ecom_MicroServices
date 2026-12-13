@@ -1,9 +1,9 @@
 const $ = selector => document.querySelector(selector);
-const state = { user: null, products: [], signup: false };
+const state = { user: null, products: [], authMode: 'login', resetToken: null };
 const money = amount => new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 2 }).format(amount / 100);
 let noticeTimer;
 function notice(message, error = false) {
-  const element = $('#notice');
+  const element = $('#auth-dialog').open ? $('#auth-notice') : $('#notice');
   element.textContent = message;
   element.className = error ? 'error' : '';
   element.hidden = false;
@@ -14,7 +14,9 @@ async function api(path, body) {
   const response = await fetch(`/api/${path}`, body === undefined ? {} : {
     method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body)
   });
-  const result = await response.json();
+  let result;
+  try { result = await response.json(); }
+  catch { throw new Error(`The server returned an invalid response (HTTP ${response.status}). Please try again.`); }
   if (!response.ok) throw new Error(result.error || 'Request failed');
   return result;
 }
@@ -123,13 +125,34 @@ async function verifyReturn() {
   }
 }
 function updateAuthMode() {
-  $('#auth-title').textContent = state.signup ? 'Join the club.' : 'Welcome back.';
-  $('#auth-description').textContent = state.signup ? 'Create your account to start shopping.' : 'Sign in to pick up where you left off.';
-  $('#auth-submit').textContent = state.signup ? 'Create account ↗' : 'Sign in ↗';
-  $('#auth-switch').textContent = state.signup ? 'Already have an account? Sign in' : 'New around here? Create an account';
-  $('#auth-form input[name=password]').autocomplete = state.signup ? 'new-password' : 'current-password';
+  const { authMode } = state;
+  const email = $('#auth-form input[name=email]');
+  const password = $('#auth-form input[name=password]');
+  const titles = { login: 'Welcome back.', signup: 'Join the club.', forgot: 'Forgot password?', reset: 'Choose a new password.' };
+  const descriptions = {
+    login: 'Sign in to pick up where you left off.',
+    signup: 'Create your account to start shopping.',
+    forgot: 'Enter your email and we will send reset instructions.',
+    reset: 'Enter a new password for your account.'
+  };
+  const labels = { login: 'Sign in ↗', signup: 'Create account ↗', forgot: 'Send reset link ↗', reset: 'Reset password ↗' };
+  $('#auth-title').textContent = titles[authMode];
+  $('#auth-description').textContent = descriptions[authMode];
+  $('#auth-submit').textContent = labels[authMode];
+  $('#auth-switch').textContent = authMode === 'login' ? 'New around here? Create an account' : 'Back to sign in';
+  $('#forgot-password').hidden = authMode !== 'login';
+  $('#auth-email-label').hidden = authMode === 'reset';
+  email.disabled = authMode === 'reset';
+  $('#auth-password-label').hidden = authMode === 'forgot';
+  password.disabled = authMode === 'forgot';
+  password.autocomplete = authMode === 'login' ? 'current-password' : 'new-password';
 }
-$('#auth-switch').onclick = () => { state.signup = !state.signup; updateAuthMode(); };
+$('#auth-switch').onclick = () => {
+  state.authMode = state.authMode === 'login' ? 'signup' : 'login';
+  state.resetToken = null;
+  updateAuthMode();
+};
+$('#forgot-password').onclick = () => { state.authMode = 'forgot'; updateAuthMode(); };
 $('#close-dialog').onclick = () => $('#auth-dialog').close();
 $('#auth-form').onsubmit = async event => {
   event.preventDefault();
@@ -137,17 +160,41 @@ $('#auth-form').onsubmit = async event => {
   button.disabled = true;
   try {
     const form = new FormData(event.currentTarget);
-    state.user = await api(`auth/${state.signup ? 'signup' : 'login'}`, { email: form.get('email'), password: form.get('password') });
+    if (state.authMode === 'forgot') {
+      const result = await api('auth/forgot-password', { email: form.get('email') });
+      notice(result.message);
+      state.authMode = 'login';
+      updateAuthMode();
+      return;
+    }
+    if (state.authMode === 'reset') {
+      const result = await api('auth/reset-password', { token: state.resetToken, password: form.get('password') });
+      notice(result.message);
+      state.resetToken = null;
+      state.authMode = 'login';
+      event.currentTarget.reset();
+      updateAuthMode();
+      return;
+    }
+    state.user = await api(`auth/${state.authMode}`, { email: form.get('email'), password: form.get('password') });
     event.currentTarget.reset();
     $('#auth-dialog').close();
     renderAccount();
-    await verifyReturn();
-    await loadOrders();
     notice('Welcome to Little Store!');
+    try { await verifyReturn(); await loadOrders(); }
+    catch (error) { notice(`Signed in, but orders could not be loaded: ${error.message}`, true); }
   } catch (error) { notice(error.message, true); }
   finally { button.disabled = false; }
 };
 async function start() {
+  const resetToken = new URLSearchParams(location.hash.slice(1)).get('reset');
+  if (resetToken) {
+    history.replaceState(null, '', `${location.pathname}${location.search}`);
+    state.resetToken = resetToken;
+    state.authMode = 'reset';
+    updateAuthMode();
+    $('#auth-dialog').showModal();
+  }
   const params = new URLSearchParams(location.search);
   if (params.get('checkout') === 'success' && params.get('session_id')) {
     sessionStorage.setItem('pendingStripeSession', params.get('session_id'));
