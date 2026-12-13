@@ -9,6 +9,12 @@ services:
       AUTH_PORT: 3001
       INTERNAL_SECRET: ${INTERNAL_SECRET:?Set INTERNAL_SECRET in root .env}
       COOKIE_SECURE: "false"
+      FRONTEND_URL: ${FRONTEND_URL:-http://localhost:3000}
+      SMTP_HOST: ${SMTP_HOST:-}
+      SMTP_PORT: ${SMTP_PORT:-587}
+      SMTP_USER: ${SMTP_USER:-}
+      SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+      SMTP_FROM: ${SMTP_FROM:-}
     ports:
       - "127.0.0.1:3001:3001"
     volumes:
@@ -61,7 +67,7 @@ services:
       AUTH_URL: http://auth-service:3001
       ORDER_URL: http://order-service:3002
       INTERNAL_SECRET: ${INTERNAL_SECRET:?Set INTERNAL_SECRET in root .env}
-      FRONTEND_URL: http://localhost:3000
+      FRONTEND_URL: ${FRONTEND_URL:-http://localhost:3000}
       STRIPE_SECRET_KEY: ${STRIPE_SECRET_KEY:-}
       STRIPE_WEBHOOK_SECRET: ${STRIPE_WEBHOOK_SECRET:-}
     ports:
@@ -91,7 +97,7 @@ services:
       NODE_ENV: production
       HOST: 0.0.0.0
       FRONTEND_PORT: 3000
-      FRONTEND_URL: http://localhost:3000
+      FRONTEND_URL: ${FRONTEND_URL:-http://localhost:3000}
       AUTH_URL: http://auth-service:3001
       ORDER_URL: http://order-service:3002
       PAYMENT_URL: http://payment-service:3003
