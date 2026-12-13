@@ -1,6 +1,6 @@
 services:
   auth-service:
-    image: suman20112003/auth-service:${IMAGE_TAG:-6}
+    image: suman20112003/auth-service:${AUTH_IMAGE_TAG:-${IMAGE_TAG:-6}}
     platform: linux/amd64
     container_name: auth-service
     environment:
@@ -24,7 +24,7 @@ services:
       retries: 5
 
   order-service:
-    image: suman20112003/order-service:${IMAGE_TAG:-6}
+    image: suman20112003/order-service:${ORDER_IMAGE_TAG:-${IMAGE_TAG:-6}}
     platform: linux/amd64
     container_name: order-service
     environment:
@@ -51,7 +51,7 @@ services:
       retries: 5
 
   payment-service:
-    image: suman20112003/payment-service:${IMAGE_TAG:-6} 
+    image: suman20112003/payment-service:${PAYMENT_IMAGE_TAG:-${IMAGE_TAG:-6}}
     platform: linux/amd64
     container_name: payment-service
     environment:
@@ -84,7 +84,7 @@ services:
       retries: 5
 
   frontend:
-    image: suman20112003/frontend:${IMAGE_TAG:-6}
+    image: suman20112003/frontend:${FRONTEND_IMAGE_TAG:-${IMAGE_TAG:-6}}
     platform: linux/amd64
     container_name: frontend
     environment:

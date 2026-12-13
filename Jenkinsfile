@@ -1,4 +1,5 @@
 
+cat > Jenkinsfile <<'EOF'
 pipeline {
     agent any
 
@@ -7,30 +8,88 @@ pipeline {
     }
 
     stages {
-
         stage('Verify Environment') {
             steps {
                 sh '''
-                    echo "Node.js version:"
+                    set -eu
+                    echo "Node.js:"
                     node --version
-
-                    echo "NPM version:"
+                    echo "NPM:"
                     npm --version
-
-                    echo "Docker version:"
+                    echo "Docker:"
                     docker --version
-
-                    echo "Docker Compose version:"
-                    docker compose version
+                    echo "Buildx:"
+                    docker buildx version
+                    echo "Git:"
+                    git --version
+                    echo "Curl:"
+                    curl --version
                 '''
+            }
+        }
+
+        stage('Detect Changed Services') {
+            steps {
+                script {
+                    def services = [
+                        'auth-service',
+                        'order-service',
+                        'payment-service',
+                        'frontend'
+                    ]
+
+                    def previous = env.GIT_PREVIOUS_SUCCESSFUL_COMMIT
+                    def current = env.GIT_COMMIT ?: sh(
+                        script: 'git rev-parse HEAD',
+                        returnStdout: true
+                    ).trim()
+
+                    def changed = []
+
+                    if (!previous ||
+                        !(previous ==~ /[0-9a-fA-F]{7,40}/)) {
+                        echo 'No valid previous successful commit. Building all services.'
+                        changed = services
+                    } else {
+                        echo "Comparing commits: ${previous} -> ${current}"
+
+                        def diffOutput = sh(
+                            script: "git diff --name-only ${previous} ${current}",
+                            returnStdout: true
+                        ).trim()
+
+                        def changedFiles = diffOutput
+                            ? diffOutput.readLines()
+                            : []
+
+                        echo "Changed files: ${changedFiles}"
+
+                        changed = services.findAll { service ->
+                            changedFiles.any { file ->
+                                file == service ||
+                                file.startsWith("${service}/")
+                            }
+                        }
+                    }
+
+                    env.CHANGED_SERVICES = changed.join(',')
+
+                    if (changed.isEmpty()) {
+                        echo 'No service image changes detected.'
+                    } else {
+                        echo "Services to build: ${env.CHANGED_SERVICES}"
+                    }
+                }
             }
         }
 
         stage('Install Dependencies') {
             steps {
                 sh '''
+                    set -eu
+
                     for service in auth-service order-service payment-service frontend; do
-                        echo "Installing $service dependencies"
+                        echo "Installing dependencies: $service"
                         cd "$WORKSPACE/$service"
                         npm ci
                     done
@@ -40,27 +99,43 @@ pipeline {
 
         stage('Integration Tests') {
             steps {
-                sh 'node scripts/test.js'
-            }
-        }
-
-        stage('Build Docker Images') {
-            steps {
                 sh '''
-                    for service in auth-service order-service payment-service frontend; do
-                        echo "Building Docker image for $service"
-
-                           docker buildx build \
-                        --platform linux/amd64 \
-                           --load \
-                    -t "$service:$BUILD_NUMBER" \
-                            "$WORKSPACE/$service"
-                                             done
+                    set -eu
+                    cd "$WORKSPACE"
+                    node scripts/test.js
                 '''
             }
         }
 
-        stage('Push Docker Images') {
+        stage('Build Changed Docker Images') {
+            when {
+                expression {
+                    return env.CHANGED_SERVICES?.trim()?.length() > 0
+                }
+            }
+            steps {
+                sh '''
+                    set -eu
+
+                    for service in $(echo "$CHANGED_SERVICES" | tr ',' ' '); do
+                        echo "Building only: $service"
+
+                        docker buildx build \
+                            --platform linux/amd64 \
+                            --load \
+                            -t "$service:$BUILD_NUMBER" \
+                            "$WORKSPACE/$service"
+                    done
+                '''
+            }
+        }
+
+        stage('Push Changed Docker Images') {
+            when {
+                expression {
+                    return env.CHANGED_SERVICES?.trim()?.length() > 0
+                }
+            }
             steps {
                 withCredentials([
                     usernamePassword(
@@ -71,6 +146,7 @@ pipeline {
                 ]) {
                     sh '''
                         set -eu
+                        set +x
 
                         trap 'docker logout >/dev/null 2>&1 || true' EXIT
 
@@ -78,8 +154,8 @@ pipeline {
                             -u "$DOCKERHUB_USERNAME" \
                             --password-stdin
 
-                        for service in auth-service order-service payment-service frontend; do
-                            echo "Pushing $service image"
+                        for service in $(echo "$CHANGED_SERVICES" | tr ',' ' '); do
+                            echo "Pushing only: $service"
 
                             docker tag \
                                 "$service:$BUILD_NUMBER" \
@@ -93,7 +169,12 @@ pipeline {
             }
         }
 
-        stage('Deploy to Docker Compose') {
+        stage('Deploy Changed Services to Render') {
+            when {
+                expression {
+                    return env.CHANGED_SERVICES?.trim()?.length() > 0
+                }
+            }
             steps {
                 withCredentials([
                     usernamePassword(
@@ -102,61 +183,63 @@ pipeline {
                         passwordVariable: 'DOCKERHUB_TOKEN'
                     ),
                     string(
-                        credentialsId: 'internal-secret',
-                        variable: 'INTERNAL_SECRET'
+                        credentialsId: 'render-auth-deploy-hook',
+                        variable: 'RENDER_AUTH_HOOK'
                     ),
                     string(
-                        credentialsId: 'STRIPE_SECRET_KEY',
-                        variable: 'STRIPE_SECRET_KEY'
+                        credentialsId: 'render-order-deploy-hook',
+                        variable: 'RENDER_ORDER_HOOK'
                     ),
                     string(
-                        credentialsId: 'STRIPE_WEBHOOK_SECRET',
-                        variable: 'STRIPE_WEBHOOK_SECRET'
+                        credentialsId: 'render-payment-deploy-hook',
+                        variable: 'RENDER_PAYMENT_HOOK'
+                    ),
+                    string(
+                        credentialsId: 'render-frontend-deploy-hook',
+                        variable: 'RENDER_FRONTEND_HOOK'
                     )
                 ]) {
                     sh '''
                         set -eu
+                        set +x
 
-                        export IMAGE_TAG="$BUILD_NUMBER"
-                        export DOCKER_DEFAULT_PLATFORM=linux/amd64
+                        for service in $(echo "$CHANGED_SERVICES" | tr ',' ' '); do
 
-                        trap 'docker logout >/dev/null 2>&1 || true' EXIT
+                            case "$service" in
+                                auth-service)
+                                    hook="$RENDER_AUTH_HOOK"
+                                    ;;
+                                order-service)
+                                    hook="$RENDER_ORDER_HOOK"
+                                    ;;
+                                payment-service)
+                                    hook="$RENDER_PAYMENT_HOOK"
+                                    ;;
+                                frontend)
+                                    hook="$RENDER_FRONTEND_HOOK"
+                                    ;;
+                                *)
+                                    echo "Unknown service: $service"
+                                    exit 1
+                                    ;;
+                            esac
 
-                        echo "Logging in to Docker Hub..."
+                            image_url="docker.io/$DOCKERHUB_USERNAME/$service:$BUILD_NUMBER"
 
-                        echo "$DOCKERHUB_TOKEN" | docker login \
-                            -u "$DOCKERHUB_USERNAME" \
-                            --password-stdin
+                            echo "Triggering Render deployment for $service"
+                            echo "Image: $image_url"
 
-                        echo "Validating deployment configuration..."
+                            response=$(curl \
+                                --fail \
+                                --silent \
+                                --show-error \
+                                --get \
+                                --data-urlencode "imgURL=$image_url" \
+                                "$hook")
 
-                        docker compose \
-                            -p ecom_microservices-monorepo \
-                            -f "$WORKSPACE/docker-compose.yml" \
-                            config --quiet
-
-                        echo "Pulling Docker images for build $IMAGE_TAG..."
-
-                        docker compose \
-                            -p ecom_microservices-monorepo \
-                            -f "$WORKSPACE/docker-compose.yml" \
-                            pull
-
-                        echo "Deploying all four microservices..."
-
-                        docker compose \
-                            -p ecom_microservices-monorepo \
-                            -f "$WORKSPACE/docker-compose.yml" \
-                            up -d --remove-orphans --wait --wait-timeout 120
-
-                        echo "Deployment status:"
-
-                        docker compose \
-                            -p ecom_microservices-monorepo \
-                            -f "$WORKSPACE/docker-compose.yml" \
-                            ps
-
-                        echo "Deployment completed successfully!"
+                            echo "Render accepted deployment for $service."
+                            echo "$response"
+                        done
                     '''
                 }
             }
@@ -165,11 +248,12 @@ pipeline {
 
     post {
         success {
-            echo 'CI/CD pipeline and automatic deployment completed successfully!'
+            echo 'CI/CD pipeline completed successfully.'
+            echo 'Only changed services were built, pushed and deployed.'
         }
 
         failure {
-            echo 'Pipeline failed. Please check the console output.'
+            echo 'Pipeline failed. Check the console output.'
         }
 
         always {
@@ -177,3 +261,4 @@ pipeline {
         }
     }
 }
+EOF
