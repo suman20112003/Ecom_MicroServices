@@ -1,5 +1,6 @@
 const { spawn } = require('node:child_process');
 const { mkdtemp, readFile, rm } = require('node:fs/promises');
+const vm = require('node:vm');
 const os = require('node:os');
 const path = require('node:path');
 const net = require('node:net');
@@ -15,7 +16,53 @@ async function port() {
   await new Promise(resolve => server.close(resolve));
   return number;
 }
+async function testAuthForm() {
+  const source = await readFile(path.join(__dirname, '..', 'frontend', 'public', 'app.js'), 'utf8');
+  for (const mode of ['login', 'signup', 'reset']) {
+    const elements = new Map();
+    function element(selector) {
+      if (!elements.has(selector)) elements.set(selector, {
+        open: false, hidden: false, disabled: false, resetCount: 0,
+        reset() { this.resetCount++; },
+        showModal() { this.open = true; },
+        close() { this.open = false; },
+        replaceChildren() {}, append() {}
+      });
+      return elements.get(selector);
+    }
+    const context = vm.createContext({
+      document: { querySelector: element, createElement: () => ({}) },
+      FormData: class { get(name) { return name === 'email' ? 'test@example.com' : 'strongpassword'; } },
+      fetch: async url => ({
+        ok: url !== '/api/auth/me', status: url === '/api/auth/me' ? 401 : 200,
+        json: async () => url === '/api/orders/products' || url === '/api/orders/orders' ? [] :
+          url === '/api/auth/reset-password' ? { message: 'Password updated. Please sign in.' } :
+            { email: 'test@example.com' }
+      }),
+      Intl, URLSearchParams, Date, setTimeout: () => 1, clearTimeout() {},
+      location: { search: '', hash: '', pathname: '/' },
+      history: { replaceState() {} },
+      sessionStorage: { getItem: () => null, setItem() {}, removeItem() {} }
+    });
+    vm.runInContext(source, context);
+    await new Promise(resolve => setImmediate(resolve));
+    vm.runInContext(`state.authMode = '${mode}'; state.resetToken = 'test-token';`, context);
+    const form = element('#auth-form');
+    element('#auth-dialog').showModal();
+    const event = { currentTarget: form, preventDefault() {} };
+    const submission = form.onsubmit(event);
+    event.currentTarget = null;
+    await submission;
+    assert.equal(form.resetCount, 1, `${mode} should reset the form after its request`);
+    if (mode === 'reset') {
+      assert.equal(element('#auth-title').textContent, 'Welcome back.');
+    } else {
+      assert.equal(element('#auth-dialog').open, false, `${mode} should close the dialog`);
+    }
+  }
+}
 async function main() {
+  await testAuthForm();
   const data = await mkdtemp(path.join(os.tmpdir(), 'little-store-test-'));
   const children = [];
   let invalidUpstream;
@@ -130,6 +177,9 @@ async function main() {
     response = await request(`${front}/api/auth/forgot-password`, { email: 'unknown@example.com' });
     assert.equal(response.status, 200);
     assert.equal((await response.json()).message, knownMessage);
+    const unknownMail = JSON.parse(await readFile(path.join(data, 'reset-mail.json'), 'utf8'));
+    assert.match(unknownMail.text, /No reset link was generated/);
+    assert.doesNotMatch(unknownMail.text, /#reset=/);
     response = await request(`${front}/api/auth/reset-password`, { token, password: 'newstrongpassword' });
     assert.equal(response.status, 200);
     response = await request(`${front}/api/auth/reset-password`, { token, password: 'anotherpassword' });

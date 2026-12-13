@@ -79,7 +79,7 @@ app.post('/forgot-password', asyncRoute(async (req, res) => {
   }
   const account = database.prepare('SELECT id FROM users WHERE email = ?').get(email);
   let token;
-  let text = 'If you have an account, you can request a password reset from the store.';
+  let text = 'No reset link was generated. Check that you entered the email address used to register, or create an account if you have not signed up.';
   if (account) {
     token = crypto.randomBytes(32).toString('hex');
     const hash = crypto.createHash('sha256').update(token).digest('hex');

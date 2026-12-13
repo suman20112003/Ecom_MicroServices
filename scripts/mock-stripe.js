@@ -24,7 +24,8 @@ Module._load = function (request, parent, isMain) {
           assert.equal(params.mode, 'payment');
           assert.deepEqual(params.allowed_payment_method_types, ['card']);
           assert.equal(params.payment_method_types, undefined);
-          assert.ok(params.success_url.endsWith('/?checkout=success&session_id={CHECKOUT_SESSION_ID}'));
+          assert.equal(params.success_url, `${process.env.FRONTEND_URL}/?checkout=success&session_id={CHECKOUT_SESSION_ID}`);
+          assert.equal(params.cancel_url, `${process.env.FRONTEND_URL}/?checkout=cancelled`);
           assert.equal(params.line_items[0].price_data.currency, 'inr');
           const id = `cs_test_${++sequence}`;
           const item = params.line_items[0];

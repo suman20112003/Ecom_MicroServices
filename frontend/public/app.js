@@ -156,10 +156,11 @@ $('#forgot-password').onclick = () => { state.authMode = 'forgot'; updateAuthMod
 $('#close-dialog').onclick = () => $('#auth-dialog').close();
 $('#auth-form').onsubmit = async event => {
   event.preventDefault();
+  const formElement = event.currentTarget;
   const button = $('#auth-submit');
   button.disabled = true;
   try {
-    const form = new FormData(event.currentTarget);
+    const form = new FormData(formElement);
     if (state.authMode === 'forgot') {
       const result = await api('auth/forgot-password', { email: form.get('email') });
       notice(result.message);
@@ -172,12 +173,12 @@ $('#auth-form').onsubmit = async event => {
       notice(result.message);
       state.resetToken = null;
       state.authMode = 'login';
-      event.currentTarget.reset();
+      formElement.reset();
       updateAuthMode();
       return;
     }
     state.user = await api(`auth/${state.authMode}`, { email: form.get('email'), password: form.get('password') });
-    event.currentTarget.reset();
+    formElement.reset();
     $('#auth-dialog').close();
     renderAccount();
     notice('Welcome to Little Store!');
